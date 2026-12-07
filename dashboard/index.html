@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Token Radar: every pre-token protocol in the sealed DefiLlama snapshot, ranked by the implied value its token would carry, with a farm plan for each one.">
+<title>Token Radar: pre-token protocols ranked by implied value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#board">Skip to the board</a>
+<!--
+  Token Radar's page is rendered by app.js from the data this program wrote
+  (data.js, built from the same board as board.json), so the board a reader
+  sees and the board the gate scores are the same rows, word for word.
+  The page needs no network: no fetch, no font, no framework, no image
+  beyond the data file beside it. With JavaScript off, the note below is
+  all a reader gets — the board itself is a script away.
+-->
+<main id="board" tabindex="-1" aria-busy="true">
+  <noscript><p>This radar needs JavaScript: the board is rendered from the snapshot data the program wrote. Enable JavaScript and reload.</p></noscript>
+</main>
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
