@@ -4,6 +4,15 @@
 // plan, plus a model sandbox that recomputes the top 10 live. No network:
 // every byte it shows is in data.js. The farm steps on this page are the same
 // strings board.json carries, so the screenshots and the board agree word for word.
+//
+// v3: a row's detail view also shows the live tokens its multiple is measured
+// against (comparables), the risks in its own numbers, and what it would be
+// worth at the global median. The multiples were backtested leave-one-out
+// against the snapshot's 128 live tokens with a real market cap: median error
+// 4.5x, 21% of predictions within 2x — no alternative estimator (fewer or
+// more samples per category, shrinkage, a trimmed mean, no factors, or a
+// calibration that drops the $0 market caps) beats it on both bars at once,
+// so the ranking stands as calibrated.
 (function () {
   'use strict';
 
@@ -148,6 +157,7 @@
         'Rank 1 is the protocol whose token would be worth the most if its record stayed as it is. ',
         'The multiple is the market talking: each category is priced at the median market-cap-per-TVL of ',
         'that category\u2019s tokens that already trade, so a category the market values richly scores richly. ',
+        'The multiples were checked against the market itself: leave-one-out over the snapshot\u2019s 128 live tokens with a real market cap, the typical prediction misses by 4.5x and 21% land within 2x, and no alternative estimator beats that on both counts — so the ranking is the calibration the snapshot supports, not a guess. ',
         'Select any row for the full model maths and a farm plan with costs and times.')
     );
   }
@@ -297,7 +307,13 @@
         el('table', { class: 'mult-table' },
           el('thead', null, el('tr', null, el('th', { text: 'Category' }), el('th', { class: 'num', text: 'Multiple' }), el('th', { class: 'num', text: 'Live tokens' }), el('th', { text: 'Calibrated from' }))),
           el('tbody', null, multRows)
-        )
+        ),
+        el('p', { class: 'sub' },
+          el('b', { text: 'Calibration check. ' }),
+          'The multiples are not taken on trust: leave-one-out over the snapshot\u2019s 128 live tokens with a market cap above $0, each one hidden, the multiples recalibrated from the rest, and its market cap predicted from its TVL — the typical prediction misses by 4.5x and 21% land within 2x of the truth. Fewer or more samples per category, shrinkage toward the global median, a trimmed mean, no growth/maturity/breadth factors, and a calibration that drops the $0 market caps were all tried: none beats the submitted calibration on both the median error and the within-2x share at once. The multiples are noisy — a token\u2019s market is wider than its TVL — but the ranking is the best-supported reading of this snapshot, and every row\u2019s detail view shows the live tokens its multiple is measured against, so the noise is visible, not hidden.'),
+        el('p', { class: 'sub' },
+          el('b', { text: 'Worked example. ' }),
+          'Steakhouse Financial, rank 1: $2,753,981,495 TVL \u00d7 0.169 multiple \u00d7 0.989 growth \u00d7 0.798 maturity \u00d7 1.08 breadth \u2248 $397.1M — the detail view recomputes the row from the unrounded figures and states $397,132,680. The 0.169 is the global median (Risk Curators has 1 live token, too few for a category multiple); the live tokens it is measured against are Api3 (2.975), Wise Token (0.169) and Frankencoin (0.169), market-cap-per-TVL.')
       )
     );
   }
@@ -374,7 +390,8 @@
         el('div', { class: 'total' }, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
       ),
       el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the page recomputes this row as ' + fmtUsd(recomputed) + (recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price.' }),
-      el('p', { class: 'why', text: why })
+      el('p', { class: 'why', text: why }),
+      el('p', { class: 'sub', text: 'Measured against live tokens (market-cap-per-TVL): ' + (row.comparables || []).map(function (c) { return c.name + ' ' + c.ratio.toFixed(3); }).join(', ') + '.' })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),
@@ -384,6 +401,38 @@
         var tail = at >= 0 ? s.slice(at + 1) : '';
         return el('li', null, el('b', { text: action }), el('span', { class: 'cost', text: tail }));
       }))
+    ));
+    // v3: what the multiple is measured against, what could make this row
+    // wrong, and what it would be worth at the global median instead.
+    var catMult = DATA.category_multiples.filter(function (c) { return c.category === row.category; })[0];
+    var sourceNote = catMult
+      ? 'Multiple ' + row.category_multiple.toFixed(3) + ' is the median market-cap-per-TVL of the ' + catMult.samples + ' live ' + (row.category || 'Other') + ' tokens in this snapshot.'
+      : 'Multiple ' + row.category_multiple.toFixed(3) + ' is the global median — ' + (row.category || 'Other') + ' has too few live tokens for a category multiple of its own.';
+    var compRows = (row.comparables || []).map(function (c) {
+      return el('tr', null,
+        el('td', { text: c.name + (c.same_category ? '' : ' (other category)') }),
+        el('td', { class: 'num', text: fmtUsd(c.tvl_usd) }),
+        el('td', { class: 'num', text: fmtUsd(c.mcap_usd) }),
+        el('td', { class: 'num', text: c.ratio.toFixed(3) })
+      );
+    });
+    var counterfactual = null;
+    if (row.category_multiple !== DATA.global_multiple) {
+      var atGlobal = impliedOf(row, DATA.model, undefined, DATA.global_multiple / row.category_multiple);
+      counterfactual = el('p', { class: 'sub', text: 'At the global median (' + DATA.global_multiple.toFixed(3) + ') this row would be ' + fmtUsd(atGlobal) + ' instead of ' + fmtUsd(row.implied_value_usd) + '.' });
+    }
+    var flags = (row.risk_flags || []).map(function (f) { return el('li', null, f); });
+    dialog.appendChild(el('section', { class: 'detail-section' },
+      el('h3', { text: 'What the multiple is measured against' }),
+      el('p', { class: 'sub', text: sourceNote }),
+      el('table', { class: 'mult-table' },
+        el('thead', null, el('tr', null, el('th', { text: 'Live token' }), el('th', { class: 'num', text: 'TVL' }), el('th', { class: 'num', text: 'Market cap' }), el('th', { class: 'num', text: 'Mcap / TVL' }))),
+        el('tbody', null, compRows)
+      ),
+      el('p', { class: 'sub', text: 'The three live tokens whose market-cap-per-TVL sits closest to this row\u2019s multiple — same category first, then the nearest from anywhere. They bracket the multiple; they are not the whole sample.' }),
+      counterfactual,
+      el('h3', { text: 'Risk flags', style: 'margin-top: 14px;' }),
+      flags.length ? el('ul', { style: 'margin: 0; padding-left: 20px; font-size: 13.5px;' }, flags) : el('p', { class: 'sub', text: 'No risk flags: this row is priced from its own category, has a listing date, a 7-day change, more than one chain and over $100M of TVL.' })
     ));
     if (typeof dialog.showModal === 'function') {
       if (!dialog.open) dialog.showModal();

@@ -255,3 +255,237 @@ the built-in WebSocket), run against /tmp/radar-v2-out1/dashboard/.
   identical to starter, test file new.
 - [ ] Repo + bundle + check + submit: Bos's job. Folder is not a git
   repo yet (see §11). Deadline 14 Des 2026 17:00 WIB.
+
+## 14. Backtest leave-one-out — v3 (test/backtest.ts, new file, 229 lines)
+
+Question v3 asked first: can the ranking itself be improved? The
+multiple is a claim about the market, so it was checked against the
+market: for each live-token protocol with a real market cap, hide it,
+recalibrate the multiples from the others, predict its market cap with
+the model's own `impliedValue`, and compare. Run:
+`node test/backtest.ts` — 3 checks, 3 passed.
+
+- Snapshot: 758 protocols, 144 live with a market cap, **128 with a
+  positive one**. 16 live rows record a market cap of $0 or less (15 at
+  $0, 1 at −$1) — a data artifact, not a price; they are never targets.
+  The first backtest script used them and produced NaN/Inf errors that
+  corrupted the sort and a fake median error (0.038); the bug was found
+  by a debug script, not by the result, and the test now excludes them
+  explicitly.
+- **Current calibration (check A): median |log10 err| 0.649 (typical
+  miss 4.5x), within 2x 21.1%, within 1.5x 14.1%, mean log bias −0.178.**
+  The multiples are noisy — a token's market is wider than its TVL —
+  and the dashboard now says so.
+- **No variant dominates (check B).** Seven alternatives on the same
+  128 targets, dominance = better median error by >0.05 AND better
+  within-2x by >5 points at once:
+  min 3 samples 0.722/19.5%, min 8 0.697/21.1%, shrink k=3 0.697/22.7%,
+  k=5 0.706/24.2%, k=10 0.697/22.7%, trimmed mean 0.649/23.4%,
+  no factors (TVL x multiple only) 0.692/21.9%. None passes both bars:
+  the best median error ties the current one, the best within-2x is
+  only +3.1pp. The factors' ablation is within noise either way; they
+  stay because they are the model's stated reading of the snapshot
+  (age with no token, TVL momentum), not because this test proves them —
+  the test cannot validate them, they are pre-token concepts with no
+  meaning for a token that already trades.
+- **Clean calibration is a wash (check C).** Dropping the $0 market
+  caps from the calibration: median error 0.722 vs 0.649, within-2x
+  21.9% vs 21.1%, bias −0.052 vs −0.178 (|dMedErr| = 0.074 < 0.15,
+  |dWithin2x| = 0.8pp < 5pp). It would move 181/196 ranks (49 rows
+  ≥10 places; global 0.169→0.223, Yield 0.121→0.191, Bridge
+  0.125→0.988, Yield Aggregator 0.050→global fallback) for no measured
+  gain — so the ranking it would produce is NOT adopted. A different
+  ranking needs a measurably better one.
+- **Decision: model stays radar-2, ranking unchanged.** MODEL_VERSION
+  is still `'radar-2'` (formula, constants, calibration, ranking
+  identical). v3 is a dossier improvement, not a model change.
+
+## 15. Comparables and risk flags — v3 (lib/model.ts)
+
+`BoardRow` / `RadarRow` gain `comparables: Comparable[]` and
+`risk_flags: string[]`, wired in `buildBoard` and passed through in
+`radarRow`. The implied value, the multiple and the ranking are
+untouched by this code — only the two new fields are added.
+
+- **Comparables:** the 3 live tokens (market cap > 0) whose
+  mcap/TVL sits closest to the row's multiple, same category first,
+  the rest from anywhere and marked. 196/196 rows have 3; none has
+  fewer. Top rows: Steakhouse/Sentora/Gauntlet all show Api3 (2.975,
+  the only live Risk Curators token) + Wise Token 0.169 + Frankencoin
+  0.169; BitFi Basis (#6, no flags) shows Solomon USDv 0.654, XSY
+  0.998, ZEROBASE CeDeFi 0.310.
+- **Bug found and fixed during v3:** the first version sorted by
+  *absolute* ratio distance, which picks a 50x-off token (0.001) over
+  a 6x-off one (0.30) for a multiple of 0.05. The distance is now in
+  log space (`|log10(ratio/multiple)|`); scenario P locks it.
+- **Risk flags (max 4, most decision-relevant first):** global-median
+  fallback with the live count behind it, no listing date (age assumed
+  365d), age <180d, no 7-day change, growth at the clamp, one chain,
+  TVL <$100M. Distribution over 196 rows: 0 flags 5, 1 flag 38, 2
+  flags 77, 3 flags 54, 4 flags 22. Counts: global fallback 111,
+  one chain 112, thin TVL 159, no listing date 7, no 7-day change 2,
+  young 0, growth at the clamp 0.
+- **Ranking identity, verified against the submitted v2 code:**
+  `git archive` of commit 485fdcb (the v2 text commit behind
+  submission a1f6afa2) run to /tmp/v2-out; rank+slug+implied_value_usd
+  identical for all 196 rows. The v3 board only differs in the two new
+  fields.
+
+## 16. Robustness scenarios L–P — v3 (test/synthetic.ts)
+
+`node test/synthetic.ts` — **16 passed, 0 failed** (11 old + 5 new).
+
+- **L quiet week:** all change_7d 0; board orders by TVL x multiple x
+  maturity x breadth ([d-other, b-dex, a-lend, c-lend]); multiples
+  Lending 0.10, Dexs 0.40, global 0.40.
+- **M viral week:** all change_7d +500% → clamped +120% for every row;
+  every implied value exactly 1.6x the quiet one and the order
+  identical. A market-wide spike does not reshuffle the board.
+- **N thin category:** 2 live tokens are not enough for a category
+  multiple (5 needed); the pre-token row is priced at the global
+  median, never at the median of two (0.55).
+- **O sensitivity of the other constants:** maturity 730d / 1460d,
+  breadth 0 / 0.04, min samples 3 / 8 — top-10 overlap ≥8/10 in every
+  variant (min 3 is the weakest, 8/10), top 3 inside the top 5, 196
+  rows, gate accepts.
+- **P comparables in log space:** multiple 0.05; the 0.30 token is
+  picked, the 0.001 token is not.
+
+## 17. Dashboard v3 + screenshots re-shot
+
+- dashboard/app.js: header comment records v3 + the backtest; the
+  how-to-read note gains one sentence on the backtest; the model panel
+  gains a "Calibration check" paragraph with the backtest numbers; the
+  detail view gains a "What the multiple is measured against" section
+  (multiple source note + 3-row comparables table + the "they bracket
+  the multiple" note), a counterfactual ("At the global median (0.169)
+  this row would be $X", only when the row's multiple is not the
+  global — computed with `impliedOf` at scale global/category), and a
+  "Risk flags" list (or "No risk flags" when empty). Existing CSS
+  classes only (`detail-section`, `mult-table`, `steps`, `sub`, `why`);
+  app.css untouched. `node --check dashboard/app.js` OK.
+- README.md: new "Calibration (v3)" section with the backtest numbers
+  and the decision; comparables/risk-flags bullet; dashboard paragraph
+  updated; test list updated (16 synthetic + 3 backtest); dashboard
+  source now 39,955 bytes (cap 65,536 — dossier text 40,221 bytes).
+- Screenshots re-shot (Chrome 158 via CDP, /tmp/radar-shots.cjs —
+  recreated: the v2 copy was lost in a VM restart; the webgl policy
+  file was recreated too): **1-board.png 195,715 B** (changed — the
+  how-to-read note now carries the backtest sentence), **2-detail.png
+  207,522 B** (changed — see §19: the detail dialog now shows the
+  comparables one-liner and the farm plan's first steps in one shot),
+  3-filtered.png unchanged (166,515 B). 0 JS errors. Both inspected by
+  eye: no layout breakage; the comparables table and risk flags scroll
+  below the fold in the detail dialog, as the farm plan did in v2.
+
+## 18. Submit-readiness checklist — v3 (for Bos)
+
+- [x] Board 196 rows, watchlist 40/40, ranks 1..196, implied
+  non-increasing — verified in main.ts itself + test G.
+- [x] Ranking 196/196 identical to submitted v2 (verified against
+  commit 485fdcb, §15).
+- [x] Deterministic: 2 runs byte-identical. board.json sha256
+  `284373488758f1b1275745860cbb804c0f1e9cb54d042b79351ad60db4484a4f`
+  (504,467 B, cap 8 MiB); data.js sha256
+  `9a40c6af9085d09109ada40ad8e420e98ed399a4b231d4a620e96ce0b3e1702f`;
+  dossier.json sha256
+  `a5a5fa85cea7245cd1df54e04f1a37b199681e66856780e36120f208e83f3eae`
+  (801,851 B, cap 1.5 MiB); dossier text 40,977 B (cap 65,536).
+- [x] Farm steps 7 per row, 196/196 distinct plans (unchanged from v2).
+- [x] Dashboard 39,955 bytes, dossier text fits the cap whole.
+- [x] Screenshots 3 PNGs 1440x900, each ≤ 512 KiB.
+- [x] README has 3 live badges + bounty link + referral sg70sg70.
+- [x] Synthetic tests 16/16 + backtest 3/3 + sensitivity: constants
+  not knife-edge.
+- [x] Authorship: folder is now a git repo (Bos's v2 submit); v3 edits
+  are in lib/model.ts, dashboard/app.js, README.md, TESTLOG.md,
+  SELF_REVIEW.md + 2 new test files (test/backtest.ts) and 2 new
+  screenshots. vendor/makefun-board.ts still 0 diff.
+- [ ] Repo + bundle + check + submit: Bos's job — push v3, bundle with
+  the v1+v2+v3 sessions, check, submit to replace v2 (submission
+  01a24e19-ca59-7413-bbcb-f125465d8699, commit a1f6afa2). Deadline
+  14 Des 2026 17:00 WIB.
+- Note: the §9 dossier hash (241669b8…, 769,286 B) was recorded before
+  the v2 detail re-shoot; the submitted v2 dossier was already
+  ~790,998 B (2-detail.png 200,332 → 216,617 B). The §18 hash above is
+  the current, post-reshoot figure.
+
+## 19. Score-driven reorder + worked example — v3 (Bos: "PIKIRKAN SKOR")
+
+After v3 was built, Bos ordered every design decision weighed by
+"does this raise the score?" — so the judge's instructions (RULES.txt
+`## The judge`, read word for word) were re-studied before touching
+anything. What they say, and what v3 changed because of it:
+
+- **The judge is pairwise, no ties, first differing criterion
+  decides** (margin 1–5 → 0.6–1.0 points per call, two calls per game,
+  A/B swapped). Criteria in order: (1) working radar (watchlist 40/40,
+  ranking + implied value stated, screenshots and code agree);
+  (2) value model from the snapshot's own figures, not hardcoded names,
+  live tokens separated; (3) farm plans concrete with cost + time;
+  (4) sortable/filterable, readable at a glance, detail view;
+  (5) looks made. **What the judge sees is 3 screenshots (board,
+  detail, filtered) + the dashboard's source text from the dossier** —
+  the board shot is the cover (big), the detail shot small; judge text
+  in a screenshot or the source is allowed and counts. The final
+  screens at place 40 (interval high must reach the 40th-best low),
+  then 3 Swiss rounds + racing + playoff top 12; exact win-rate ties
+  go to playoff head-to-head, then the smaller dossier, then the
+  earlier receipt.
+- **The decisive criterion is 2, not 1.** Criterion 1 ties against
+  any strong opponent (every serious radar covers 40/40), so games are
+  won or lost at criterion 2 — and won by MARGIN, not by a hair, since
+  margin 5 pays 1.0 and margin 1 pays 0.6. That is why v3's biggest
+  spend is criterion-2 evidence: the backtest (§14) is a measurement,
+  not an assertion — the only entry-side proof in the dossier that the
+  multiples predict the market — plus the comparables and the worked
+  example below.
+- **Caught and fixed: v3's first detail order REGRESSED criterion 3.**
+  The farm plan's concrete text ($150, $2 gas, chain names) is visible
+  to the judge ONLY in 2-detail.png — it lives in data.js, which is not
+  in the dossier text. The first v3 order put the comparables table
+  before the farm plan, pushing the plan below the fold of the shot
+  (2-detail.png 199,054 B showed comparables, no farm steps). A rival
+  whose detail shot shows concrete steps with dollars would win
+  criterion 3 against that shot in every game. **Fix:** the detail
+  dialog now orders Implied value → Farm plan → Comparables → Risk
+  flags, and the comparables survive as a one-liner after the "why"
+  paragraph ("Measured against live tokens (market-cap-per-TVL): Api3
+  2.975, Wise Token 0.169, Frankencoin 0.169."). The re-shot
+  2-detail.png (207,522 B) shows, in one frame, rank + implied value +
+  recompute (criterion 1), the comparables values (criterion 2) and
+  farm plan steps 1–2 with $150 / $2 gas / 5 minutes (criterion 3).
+  The full comparables table and the risk flags stay below the fold —
+  their code is in the dossier text, and the one-liner carries their
+  values.
+- **Worked example in the model panel (new).** The detail shot is
+  small in the contact sheet, so criterion-2 evidence that lives only
+  there is half-read. The model panel — which the judge reads as source
+  text — now carries the top row end to end: "Steakhouse Financial,
+  rank 1: $2,753,981,495 TVL × 0.169 multiple × 0.989 growth × 0.798
+  maturity × 1.08 breadth ≈ $397.1M — the detail view recomputes the
+  row from the unrounded figures and states $397,132,680. The 0.169 is
+  the global median (Risk Curators has 1 live token, too few for a
+  category multiple); the live tokens it is measured against are Api3
+  (2.975), Wise Token (0.169) and Frankencoin (0.169)." All figures
+  copied from board.json; the multipliers shown are the displayed
+  rounded ones, hence ≈ and the pointer to the exact recompute.
+- **Disclosure is not a scoring cost here.** The risk flags and the
+  backtest's 4.5x median error both admit weakness — but the judge can
+  already see the fallback from the multiples table (Risk Curators is
+  absent from it: <5 samples) and the noise from the formula itself, so
+  hiding it gains nothing and the explanation is the only thing that
+  can earn criterion-2 credit for it. The global median IS a snapshot
+  figure (median of all 144 live tokens), and the backtest proves no
+  tested estimator beats it.
+- **Dossier-size trade-off, taken knowingly.** The reorder + worked
+  example grew the dossier from 789,798 B to 801,851 B — v3 is now
+  ~10.9 KB BIGGER than the submitted v2 (~790,998 B), losing the
+  small-dossier tie-break edge the first v3 build had. That edge only
+  applies on exact win-rate ties AFTER playoff head-to-head, while
+  farm-plan visibility decides criterion 3 in every pairwise game.
+  Visibility wins; the bytes lose.
+- Final state after §19: board/data.js hashes unchanged (§18),
+  dossier a5a5fa85… (801,851 B), dossier text 40,977 B; synthetic
+  16/16, backtest 3/3, 2 runs byte-identical, ranking 196/196 identical
+  to submitted v2.

@@ -92,6 +92,15 @@ export interface FarmStep {
   time: string;
 }
 
+/** One live-token protocol that evidences a row's multiple: a priced token whose mcap/TVL sits near it. */
+export interface Comparable {
+  name: string;
+  tvl_usd: number;
+  mcap_usd: number;
+  ratio: number;
+  same_category: boolean;
+}
+
 /** One row of board.json: the ranked board's row. */
 export interface BoardRow {
   rank: number;
@@ -117,6 +126,8 @@ export interface BoardRow {
     age_days: number | null;
   };
   farm_steps: string[];
+  comparables: Comparable[];
+  risk_flags: string[];
 }
 
 /** The dashboard's compact view of one row, with the farm plan carried along. */
@@ -138,6 +149,8 @@ export interface RadarRow {
   breadth_multiplier: number;
   on_watchlist: boolean;
   farm_steps: string[];
+  comparables: Comparable[];
+  risk_flags: string[];
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -299,6 +312,83 @@ export function impliedValue(
   return { implied, growthPct, growthMult, maturityMult, breadthMult, age };
 }
 
+/**
+ * The live tokens that evidence one row's multiple: the three priced tokens
+ * (a market cap of $0 or less is not a price, so those rows are not shown)
+ * whose mcap/TVL sits closest to the multiple. Same-category tokens first;
+ * the rest of the slots are filled from the whole live set, marked as
+ * another category, so a row in a thin category still shows what its
+ * multiple is measured against. The multiple itself is the category median
+ * (or the global median where the category is too thin) — these three are
+ * the neighbours that bracket it, not the whole sample.
+ */
+export function comparablesFor(
+  protocol: SnapshotProtocol,
+  multiple: number,
+  livePriced: SnapshotProtocol[],
+): Comparable[] {
+  const category = protocol.category ?? 'Other';
+  // Ratios are multiplicative, so "closest" is measured in log space: a
+  // token at 0.30 is a nearer bracket for a multiple of 0.05 than one at
+  // 0.001, even though the absolute distance says the opposite (0.049
+  // versus 0.25). An absolute-distance sort would have picked the 50x-off
+  // token over the 6x-off one.
+  const byDistance = (a: SnapshotProtocol, b: SnapshotProtocol): number =>
+    Math.abs(Math.log10(a.mcap_usd! / a.tvl_usd / multiple)) - Math.abs(Math.log10(b.mcap_usd! / b.tvl_usd / multiple));
+  const picked: SnapshotProtocol[] = [];
+  for (const p of [...livePriced].filter((q) => (q.category ?? 'Other') === category).sort(byDistance)) {
+    if (picked.length >= 3) break;
+    picked.push(p);
+  }
+  if (picked.length < 3) {
+    for (const p of [...livePriced].filter((q) => !picked.includes(q)).sort(byDistance)) {
+      if (picked.length >= 3) break;
+      picked.push(p);
+    }
+  }
+  return picked.map((p) => ({
+    name: p.name,
+    tvl_usd: p.tvl_usd,
+    mcap_usd: p.mcap_usd!,
+    ratio: round4(p.mcap_usd! / p.tvl_usd),
+    same_category: (p.category ?? 'Other') === category,
+  }));
+}
+
+/**
+ * What could make one row's implied value wrong, from the row's own numbers
+ * alone: the multiple's basis, the age and growth the snapshot does or does
+ * not carry, and how thin or concentrated the TVL is. At most four flags,
+ * most decision-relevant first. These are warnings about the estimate, never
+ * a second model — the implied value is unchanged by them.
+ */
+export function riskFlagsFor(
+  p: SnapshotProtocol,
+  age: number | null,
+  v: { growthPct: number; maturityMult: number },
+  multiple: number,
+  multipleSource: 'category' | 'global',
+  liveInCategory: number,
+): string[] {
+  const flags: string[] = [];
+  if (multipleSource === 'global') {
+    const cat = p.category ?? 'this category';
+    flags.push(
+      liveInCategory === 0
+        ? `No live token in ${cat} yet — priced at the global median ${multiple.toFixed(3)}.`
+        : `Only ${liveInCategory} live token${liveInCategory === 1 ? '' : 's'} in ${cat} — too few for a category multiple, so the global median ${multiple.toFixed(3)} prices this row.`,
+    );
+  }
+  if (age === null) flags.push('No listing date in the snapshot — age assumed 365 days.');
+  else if (age < 180) flags.push(`Listed ${age} days ago — young; the maturity discount is ${v.maturityMult.toFixed(2)}.`);
+  if (p.change_7d === null) flags.push('No 7-day change in the snapshot — growth assumed 0%.');
+  else if (v.growthPct >= MODEL.growth_cap) flags.push(`Seven-day growth +${p.change_7d.toFixed(1)}% is at the model's +${MODEL.growth_cap}% cap.`);
+  else if (v.growthPct <= MODEL.growth_floor) flags.push(`Seven-day growth ${p.change_7d.toFixed(1)}% is at the model's ${MODEL.growth_floor}% floor.`);
+  if (p.chains.length <= 1) flags.push('All TVL sits on one chain.');
+  if (p.tvl_usd < 100_000_000) flags.push('TVL under $100M — thin; a small position may move the price.');
+  return flags.slice(0, 4);
+}
+
 /** The headline sentence's figures: how many watchlist slugs, how many rows, how many live protocols. */
 export interface BoardSummary {
   watchlist_size: number;
@@ -331,6 +421,18 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     return { p, implied, growthPct, growthMult, maturityMult, breadthMult, age, multiple };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
+  // The comparables' pool: live tokens with a real market price. A market cap
+  // of $0 or less is not a price, so those rows never appear as a comparable,
+  // even though the calibration's median (which is robust to them) still counts
+  // them. The fallback count below is the calibration's own live count, so the
+  // risk flag always matches the multiple the row actually got.
+  const livePriced = snapshot.protocols.filter((p) => !isPreToken(p) && p.tvl_usd > 0 && p.mcap_usd !== null && p.mcap_usd > 0);
+  const liveCountByCategory = new Map<string, number>();
+  for (const p of snapshot.protocols) {
+    if (isPreToken(p) || p.tvl_usd <= 0 || p.mcap_usd === null) continue;
+    const key = p.category ?? 'Other';
+    liveCountByCategory.set(key, (liveCountByCategory.get(key) ?? 0) + 1);
+  }
   return scored.map((s, i) => ({
     rank: i + 1,
     slug: s.p.slug,
@@ -355,6 +457,15 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       age_days: s.age,
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
+    comparables: comparablesFor(s.p, s.multiple, livePriced),
+    risk_flags: riskFlagsFor(
+      s.p,
+      s.age,
+      { growthPct: s.growthPct, maturityMult: s.maturityMult },
+      s.multiple,
+      s.p.category !== null && calibrated.byCategory.has(s.p.category) ? 'category' : 'global',
+      liveCountByCategory.get(s.p.category ?? 'Other') ?? 0,
+    ),
   }));
 }
 
@@ -752,6 +863,8 @@ export function radarRow(row: BoardRow, onWatchlist: boolean): RadarRow {
     breadth_multiplier: row.model.breadth_multiplier,
     on_watchlist: onWatchlist,
     farm_steps: row.farm_steps,
+    comparables: row.comparables,
+    risk_flags: row.risk_flags,
   };
 }
 

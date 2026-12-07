@@ -164,6 +164,103 @@ console.log('synthetic snapshots — model radar-2');
     `board holds [${slugs.join(', ')}] of ${rows.length} candidates`);
 }
 
+// L. A quiet week: every 7-day change is 0, so growth adds nothing and the
+//    board ranks by TVL x multiple x maturity x breadth. Two live Lending
+//    rows at 0.10 and five live Dexs rows at 0.40 fix the multiples; the
+//    global median of the ten live ratios is 0.40 (the upper median).
+{
+  const live: SnapshotProtocol[] = [];
+  for (let i = 0; i < 5; i++) {
+    live.push(proto({ slug: `lend-live-${i}`, category: 'Lending', tvl_usd: 100_000_000, mcap_usd: 10_000_000, gecko_id: `lend-${i}`, symbol: 'LEND' }));
+    live.push(proto({ slug: `dex-live-${i}`, category: 'Dexs', tvl_usd: 100_000_000, mcap_usd: 40_000_000, gecko_id: `dex-${i}`, symbol: 'DEX' }));
+  }
+  const rows = [
+    proto({ slug: 'd-other', name: 'D Other', category: 'Other', tvl_usd: 1_000_000_000, change_7d: 0, listed_at: '2024-01-01' }),
+    proto({ slug: 'b-dex', name: 'B Dex', category: 'Dexs', tvl_usd: 200_000_000, change_7d: 0, listed_at: '2024-01-01' }),
+    proto({ slug: 'a-lend', name: 'A Lend', category: 'Lending', tvl_usd: 500_000_000, change_7d: 0, listed_at: '2024-01-01' }),
+    proto({ slug: 'c-lend', name: 'C Lend', category: 'Lending', tvl_usd: 100_000_000, change_7d: 0, listed_at: '2024-01-01' }),
+  ];
+  const s = snap([...live, ...rows], ['d-other', 'b-dex', 'a-lend', 'c-lend']);
+  const cal = calibrateMultiples(s, MODEL);
+  const board = buildBoard(s, MODEL);
+  const order = board.map((r) => r.slug).join(',');
+  const bySlug = new Map(board.map((r) => [r.slug, r]));
+  check('L quiet week', order === 'd-other,b-dex,a-lend,c-lend' && boardIssue(board, s) === null &&
+    near(bySlug.get('a-lend')!.model.category_multiple, 0.1, 0.001) &&
+    near(bySlug.get('b-dex')!.model.category_multiple, 0.4, 0.001) &&
+    near(bySlug.get('d-other')!.model.category_multiple, 0.4, 0.001) && near(cal.global, 0.4, 0.001),
+    `order [${order}] (expected d-other,b-dex,a-lend,c-lend), multiples Lending ${bySlug.get('a-lend')!.model.category_multiple}, Dexs ${bySlug.get('b-dex')!.model.category_multiple}, global ${cal.global}`);
+}
+
+// M. A viral week: every 7-day change is +500%, clamped to +120% for every
+//    row, so every implied value scales by exactly the same 1.6x and the
+//    order is the quiet week's order. A market-wide spike must not reshuffle
+//    the board.
+{
+  const live: SnapshotProtocol[] = [];
+  for (let i = 0; i < 5; i++) {
+    live.push(proto({ slug: `lend-live-${i}`, category: 'Lending', tvl_usd: 100_000_000, mcap_usd: 10_000_000, gecko_id: `lend-${i}`, symbol: 'LEND' }));
+    live.push(proto({ slug: `dex-live-${i}`, category: 'Dexs', tvl_usd: 100_000_000, mcap_usd: 40_000_000, gecko_id: `dex-${i}`, symbol: 'DEX' }));
+  }
+  const mk = (growth: number): Snapshot => {
+    const rows = [
+      proto({ slug: 'd-other', name: 'D Other', category: 'Other', tvl_usd: 1_000_000_000, change_7d: growth, listed_at: '2024-01-01' }),
+      proto({ slug: 'b-dex', name: 'B Dex', category: 'Dexs', tvl_usd: 200_000_000, change_7d: growth, listed_at: '2024-01-01' }),
+      proto({ slug: 'a-lend', name: 'A Lend', category: 'Lending', tvl_usd: 500_000_000, change_7d: growth, listed_at: '2024-01-01' }),
+      proto({ slug: 'c-lend', name: 'C Lend', category: 'Lending', tvl_usd: 100_000_000, change_7d: growth, listed_at: '2024-01-01' }),
+    ];
+    return snap([...live, ...rows], ['d-other', 'b-dex', 'a-lend', 'c-lend']);
+  };
+  const quiet = buildBoard(mk(0), MODEL);
+  const viral = buildBoard(mk(500), MODEL);
+  const sameOrder = quiet.map((r) => r.slug).join(',') === viral.map((r) => r.slug).join(',');
+  const scaled = viral.every((r, i) => near(r.implied_value_usd / quiet[i]!.implied_value_usd, 1.6, 0.001));
+  check('M viral week', sameOrder && scaled && boardIssue(viral, mk(500)) === null,
+    `order ${sameOrder ? 'identical to the quiet week' : 'RESHUFFLED'} [${viral.map((r) => r.slug).join(',')}], every implied value 1.6x the quiet one: ${scaled}`);
+}
+
+// N. A thin category: two live tokens are not enough for a category
+//    multiple (five are needed), so the pre-token row in it is priced at the
+//    global median — never at the median of two.
+{
+  const live: SnapshotProtocol[] = [];
+  for (let i = 0; i < 5; i++) {
+    live.push(proto({ slug: `lend-live-${i}`, category: 'Lending', tvl_usd: 100_000_000, mcap_usd: 10_000_000, gecko_id: `lend-${i}`, symbol: 'LEND' }));
+  }
+  live.push(proto({ slug: 'thin-live-0', category: 'Thin Cat', tvl_usd: 100_000_000, mcap_usd: 50_000_000, gecko_id: 'thin-0', symbol: 'THN' }));
+  live.push(proto({ slug: 'thin-live-1', category: 'Thin Cat', tvl_usd: 100_000_000, mcap_usd: 60_000_000, gecko_id: 'thin-1', symbol: 'THN' }));
+  const thin = proto({ slug: 'thin-new', name: 'Thin New', category: 'Thin Cat', tvl_usd: 100_000_000, change_7d: 0, listed_at: '2024-01-01' });
+  const s = snap([...live, thin], ['thin-new']);
+  const cal = calibrateMultiples(s, MODEL);
+  const board = buildBoard(s, MODEL);
+  const row = board.find((r) => r.slug === 'thin-new')!;
+  check('N thin category', near(row.model.category_multiple, cal.global, 0.0001) && !cal.byCategory.has('Thin Cat') && board.length === 1,
+    `Thin Cat has 2 live tokens: row multiple ${row.model.category_multiple} = global ${cal.global} (the median of two, 0.55, is never used)`);
+}
+
+// P. Comparables are bracketed in log space, not absolute space: for a
+//    multiple of 0.05, a live token at 0.30 (6x off) is a nearer comparable
+//    than one at 0.001 (50x off), even though the absolute distance says
+//    the opposite. The category has no live token of its own, so the picks
+//    come from other categories and must be the two closest in log space.
+{
+  const live: SnapshotProtocol[] = [];
+  for (let i = 0; i < 2; i++) {
+    live.push(proto({ slug: `lend-live-${i}`, category: 'Lending', tvl_usd: 100_000_000, mcap_usd: 5_000_000, gecko_id: `lend-${i}`, symbol: 'LEND' }));
+  }
+  live.push(proto({ slug: 'far-low', category: 'Dexs', tvl_usd: 100_000_000, mcap_usd: 100_000, gecko_id: 'far-low', symbol: 'LOW' }));
+  live.push(proto({ slug: 'near-high', category: 'Dexs', tvl_usd: 100_000_000, mcap_usd: 30_000_000, gecko_id: 'near-high', symbol: 'HI' }));
+  const row = proto({ slug: 'new-one', name: 'New One', category: 'Other', tvl_usd: 100_000_000, change_7d: 0, listed_at: '2024-01-01' });
+  const s = snap([...live, row], ['new-one']);
+  const cal = calibrateMultiples(s, MODEL);
+  const board = buildBoard(s, MODEL);
+  const got = board[0]!;
+  const names = got.comparables.map((c) => c.name);
+  check('P comparables in log space', near(cal.global, 0.05, 0.001) && near(got.model.category_multiple, 0.05, 0.001) &&
+    names.includes('near-high') && !names.includes('far-low') && got.comparables.every((c) => !c.same_category),
+    `global ${cal.global}, comparables [${names.join(', ')}] — 0.30 picked, 0.001 not`);
+}
+
 // The real snapshot, when --input finds it.
 const argAt = process.argv.indexOf('--input');
 const inputArg = argAt >= 0 && argAt + 1 < process.argv.length ? process.argv[argAt + 1]! : join(here, '..', '..', 'token-radar-01-kit', 'token-radar-01-kit', 'input', 'snapshot.json');
@@ -250,6 +347,37 @@ if (!existsSync(inputFile)) {
     const br = boardIssue(broken, real);
     check('K gate refuses', m !== null && m.includes(real.watchlist[0]!) && br !== null,
       `missing watchlist slug -> "${m}", broken rank -> "${br}"`);
+  }
+
+  // O. Sensitivity of the other constants: maturity window, breadth step and
+  //    the samples a category needs are choices, not knife edges. Each
+  //    variant keeps at least 8 of the base top 10, the base top 3 inside its
+  //    top 5, 196 rows and a gate that accepts.
+  {
+    const base = buildBoard(real, MODEL);
+    const baseTop10 = new Set(base.slice(0, 10).map((r) => r.slug));
+    const baseTop3 = new Set(base.slice(0, 3).map((r) => r.slug));
+    const variants: Array<[string, Partial<typeof MODEL>]> = [
+      ['maturity 730d', { maturity_days: 730 }],
+      ['maturity 1460d', { maturity_days: 1460 }],
+      ['breadth 0', { breadth_step: 0 }],
+      ['breadth 0.04', { breadth_step: 0.04 }],
+      ['min 3 samples', { min_category_samples: 3 }],
+      ['min 8 samples', { min_category_samples: 8 }],
+    ];
+    const lines: string[] = [];
+    let stable = true;
+    for (const [name, over] of variants) {
+      const v = buildBoard(real, { ...MODEL, ...over });
+      const top10 = new Set(v.slice(0, 10).map((r) => r.slug));
+      const overlap = base.slice(0, 10).filter((r) => top10.has(r.slug)).length;
+      const top5 = new Set(v.slice(0, 5).map((r) => r.slug));
+      const top3Held = [...baseTop3].every((s) => top5.has(s));
+      const ok = overlap >= 8 && top3Held && v.length === 196 && boardIssue(v, real) === null;
+      stable = stable && ok;
+      lines.push(`${name}: top-10 overlap ${overlap}/10, top 3 in top 5: ${top3Held ? 'yes' : 'NO'}`);
+    }
+    check('O sensitivity', stable, lines.join('; '));
   }
 }
 

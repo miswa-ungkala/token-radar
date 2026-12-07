@@ -227,3 +227,142 @@ dengan Swiss + race, bukan oleh satu dossier yang bagus.
    ("deterministik", "lolos gate", "lebih baik dari starter") harus
    disertai perintah yang dijalankan, hash/angka, dan file yang bisa
    dicek ulang. Kalau tidak ada perintahnya, klaimnya tidak ditulis.
+
+## (f) Perbaikan v3 — 7 Des 2026 (sesi perbaikan setelah v2 disubmit)
+
+Tugas: naikkan peringkat di atas v2 yang sudah disubmit (submission
+01a24e19…, commit a1f6afa2, baseline aman). Bukti di TESTLOG.md
+§14–§19. Perintah Bos untuk v3 ini: **PIKIRKAN SKOR** — tiap keputusan
+ditimbang dengan "apakah ini menaikkan skor?", jadi sebelum merancang
+saya baca ulang RULES.txt `## The judge` kata per kata dan
+judge-playbook §0 + §5. Cara juri memutuskan: pairwise tanpa seri,
+kriteria pertama yang membedakan yang memutuskan (margin 1–5 →
+0,6–1,0 poin per panggilan, dua panggilan per game), yang juri lihat
+adalah 3 screenshot (board = cover besar, detail + filtered kecil)
++ teks source dashboard dari dossier; teks ke juri di screenshot atau
+source diizinkan dan dihitung; final disaring di tempat 40, lalu
+Swiss 3 ronde + racing + playoff 12 besar; seri exact diputus
+head-to-head playoff, lalu dossier lebih kecil, lalu receipt lebih
+awal. Kriteria berurutan: (1) radar bekerja, (2) model dari angka
+snapshot sendiri, (3) farm plan konkret + biaya + waktu, (4) dashboard
+terbaca sekilas + detail view, (5) terlihat dibuat. Tiap perubahan di
+bawah disertai alasan skornya.
+
+**1. Backtest leave-one-out — ini menaikkan skor karena kriteria 2
+adalah kriteria yang memutuskan, dan backtest adalah satu-satunya bukti
+pengukuran di dossier, bukan klaim.** Kriteria 1 seri melawan lawan
+kuat mana pun (semua radar serius mencakup 40/40), jadi game dimenangkan
+atau dikalahkan di kriteria 2 — dan dimenangkan dengan MARGIN, bukan
+tipis, karena margin 5 membayar 1,0 dan margin 1 membayar 0,6.
+Backtest (`test/backtest.ts`, baru): 128 token live bermcap > 0 sebagai
+target, kalibrasi saat ini memprediksi market cap dengan median error
+4,5x, 21,1% dalam 2x, bias −0,178; tujuh varian dicoba (min sampel 3/8,
+shrinkage k=3/5/10, trimmed mean, tanpa faktor, kalibrasi bersih tanpa
+mcap $0) — tidak satu pun menang di kedua tolok ukur sekaligus.
+Angkanya masuk ke kalimat how-to-read di screenshot board (cover besar,
+paling terbaca juri) dan ke paragraf "Calibration check" di panel model
+(teks dossier). Lawan yang cuma menegaskan rumusnya kalah di kriteria 2
+dari entri yang MENGUKUR rumusnya — dan marginnya besar, karena tidak
+ada entri lain yang membawa angka validasi. Selama mengerjakan ini saya
+menemukan 16 baris live bermcap ≤ 0 (15 bernilai $0, 1 bernilai −$1) —
+artefak data, bukan harga — dan backtest pertama yang memakainya
+menghasilkan NaN/Inf serta median error palsu 0,038; bug itu ditemukan
+lewat script debug, bukan lewat hasil.
+
+**2. Ranking TIDAK diubah — ini menaikkan skor karena kriteria 1 harus
+tetap seri-atas, bukan dipertaruhkan.** Kalibrasi bersih akan menggeser
+181/196 rank tanpa bukti yang menang, jadi tidak dipakai. **Keputusan:
+model tetap radar-2, ranking 196/196 identik v2** — diverifikasi terhadap
+kode v2 (git archive commit 485fdcb, rank+slug+implied sama semua).
+MODEL_VERSION tetap `'radar-2'`. Semua kenaikan skor v3 datang dari
+bukti dan penyajian, dengan risiko ranking nol — tidak ada game yang
+kalah karena ranking baru yang belum terbukti.
+
+**3. Comparables + catatan sumber multiple — ini menaikkan skor karena
+membuat kriteria 2 TERLIHAT, bukan cuma tertulis di rumus.** Setiap
+baris membawa 3 comparable live (kategori sama dulu, lalu yang terdekat
+— diukur di ruang log, bukan absolut: versi pertama memakai jarak
+absolut dan akan memilih token 50x meleset ketimbang 6x meleset;
+skenario P mengunci perbaikannya) dan sampai 4 risk flag dari angkanya
+sendiri (fallback global 111 baris, satu chain 112, TVL tipis 159,
+tanpa tanggal listing 7, tanpa change 7 hari 2). Juri yang membandingkan
+dua dossier melihat baris kami diukur terhadap token live bernama
+(Api3, Wise Token, Frankencoin) — bukan multiple yang muncul dari
+ketiadaan. Counterfactual ("di median global baris ini jadi $X")
+menunjukkan model merespons multiple-nya.
+
+**4. Worked example di panel model — ini menaikkan skor karena juri
+membaca TEKS, dan contoh hitung adalah bukti kriteria 2 yang paling
+mudah dibaca.** Screenshot detail itu kecil di contact sheet, jadi bukti
+yang hanya hidup di sana setengah terbaca. Panel model — yang juri baca
+sebagai teks source — sekarang membawa baris teratas ujung ke ujung:
+"Steakhouse Financial, rank 1: $2,753,981,495 TVL × 0,169 multiple ×
+0,989 growth × 0,798 maturity × 1,08 breadth ≈ $397,1M — detail view
+menghitung ulang baris dari angka tak dibulatkan dan menyatakan
+$397,132,680. 0,169 adalah median global (Risk Curators punya 1 token
+live); token live yang mengukurnya adalah Api3 (2,975), Wise Token
+(0,169) dan Frankencoin (0,169)." Semua angka disalin dari board.json;
+pengali yang ditampilkan adalah yang dibulatkan, makanya ≈ plus penunjuk
+ke recompute exact. Ini juga memperkuat "screenshots and code agree"
+(kriteria 1): angka di teks, di screenshot, dan di board.json sama.
+
+**5. Farm plan dipindah ke ATAS comparables + one-liner comparable —
+ini menaikkan skor karena memperbaiki regresi kriteria 3 yang saya
+tangkap sendiri.** Teks konkret farm plan ($150, $2 gas, nama chain)
+hanya terlihat juri di 2-detail.png — isinya hidup di data.js, yang
+tidak masuk teks dossier. Urutan v3 pertama (comparables dulu) mendorong
+farm plan ke bawah lipatan shot (2-detail 199.054 B: comparables terlihat,
+langkah farm tidak ada). Lawan yang shot detail-nya menampilkan langkah
+konkret ber-dolar akan memenangkan kriteria 3 melawan shot itu di tiap
+game. Perbaikan: urutan dialog kini Implied value → Farm plan →
+Comparables → Risk flags, dan comparable dipertahankan sebagai satu
+baris setelah paragraf "why" ("Measured against live tokens
+(market-cap-per-TVL): Api3 2.975, Wise Token 0.169, Frankencoin
+0.169."). Shot ulang 2-detail.png (207.522 B) menampilkan dalam SATU
+bingkai: rank + implied value + recompute (kriteria 1), nilai comparable
+(kriteria 2), dan langkah farm 1–2 dengan $150 / $2 gas / 5 menit
+(kriteria 3). Tabel comparable lengkap + risk flag tetap di bawah
+lipatan — kodenya ada di teks dossier, dan one-liner membawa nilainya.
+
+**6. Risk flag + kejujuran kalibrasi — ini menaikkan skor karena yang
+juri bisa lihat sendiri tidak ada gunanya disembunyikan.** Risk flag dan
+median error 4,5x sama-sama mengakui kelemahan — tapi juri sudah bisa
+melihat fallback dari tabel multiple (Risk Curators tidak ada di situ:
+sampel <5) dan noise dari rumusnya sendiri, jadi menyembunyikannya tidak
+memberi apa-apa, sementara penjelasannya adalah satu-satunya yang bisa
+mendapat kredit kriteria 2. Median global ADALAH angka snapshot (median
+dari 144 token live), dan backtest membuktikan tidak ada estimator yang
+diuji mengalahkannya.
+
+**7. Robustness ditambah 5 skenario (total 16/16) — ini menaikkan skor
+karena final menilai ulang dari nol di snapshot yang mungkin berbeda,
+dan generalisasi adalah yang diuji.** Minggu sepi (L), minggu viral (M:
+semua growth +500% → clamp +120%, tiap implied tepat 1,6x dan urutan
+identik), kategori tipis (N: 2 live token tidak cukup untuk multiple
+kategori), sensitivitas konstanta lain (O: maturity 730/1460 hari,
+breadth 0/0,04, min sampel 3/8 — top-10 overlap ≥8/10, min-3 paling
+lemah di 8/10), comparable di ruang log (P). Dua run byte-identik
+(board sha256 28437348…, dossier a5a5fa85…, 801.851 byte). Screenshot
+di-shoot ulang (Chrome 158 via CDP, script dibuat ulang karena /tmp
+hilang kena restart VM), diperiksa dengan mata, 0 JS error.
+
+**8. Trade-off ukuran dossier, diambil dengan sadar — ini TIDAK
+menaikkan skor lewat tie-break, tapi mengorbankannya untuk skor game
+yang jauh lebih besar.** Reorder + worked example menaikkan dossier
+dari 789.798 B ke 801.851 B — v3 kini ~10,9 KB LEBIH BESAR dari v2 yang
+disubmit (~790.998 B), kehilangan keunggulan tie-break dossier kecil
+yang sempat dimiliki build v3 pertama. Keunggulan itu hanya berlaku
+pada seri exact win rate SETELAH head-to-head playoff, sementara
+visibilitas farm plan memutuskan kriteria 3 di tiap game pairwise.
+Visibilitas menang; byte kalah.
+
+**Penilaian jujur.** v3 BENAR-BENAR lebih baik dari v2 sebagai dossier,
+dan tidak lebih buruk di apa pun kecuali 10,9 KB tie-break: ranking yang
+sama persis (risiko nol), bukti kalibrasi yang bisa dicek juri di
+kriteria yang memutuskan, dan dalam satu screenshot detail kini terlihat
+ketiga kriteria pertama sekaligus — sesuatu yang tidak dimiliki v2.
+Keunggulan v3 atas v2 di mata juri adalah kecil tapi nyata, dan
+biayanya hampir nol — jadi rekomendasi saya: **submit v3 gantikan v2**.
+Yang tetap tidak bisa saya ukur: apakah juri pairwise menghargai
+kejujuran kalibrasi ini sebesar yang saya kira, dan bagaimana snapshot
+final mengubah ranking. Juara 1 ($1.000) tetap tidak bisa dijanjikan.
