@@ -3,93 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Radar — pre-token protocols ranked by backtested implied value</title>
+<title>Token Radar v5 — 758 accounted, 198 ranked by value x fitted odds</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="masthead">
-  <div class="mast-row">
-    <div>
-      <h1>TOKEN RADAR</h1>
-      <p class="tagline">Every protocol that records no token yet, ranked by what its launch
-      would be worth if its record stayed as it is — with the steps and the cost to farm it.</p>
-    </div>
-    <div class="asof" id="asof"></div>
-  </div>
-  <div class="evidence" id="evidence"></div>
-</header>
-
-<section class="panel model-panel" id="model-panel">
-  <h2>How the implied value is derived — and how well it backtests</h2>
-  <div class="model-grid">
-    <div>
-      <p><strong>Model.</strong> A robust log-log regression of market cap on TVL, fitted to the
-      snapshot's live tokens, plus a per-category median residual offset shrunk toward zero by
-      sample size (capped at 3&times;), times a damped 7-day growth factor. Nothing is
-      hardcoded by name: move a protocol's TVL, growth or category and its value moves.</p>
-      <p><strong>Validation.</strong> Leave-one-out over every live token in the reference set:
-      each is predicted by a model fitted without it, then compared with the market cap it
-      actually trades at. The naive category-median model is scored under the identical
-      protocol. Age was tested as a factor and dropped — it made the backtest worse, so age
-      is shown on the board and used in risk flags instead of the value.</p>
-      <p><strong>Bands, not points.</strong> Each implied value carries a 50% and an 80% band
-      measured from the backtest's own residuals. A protocol "records no token" in
-      DefiLlama's data; that is not proof it has none.</p>
-      <p class="formula" id="formula"></p>
-    </div>
-    <div>
-      <div class="validation" id="validation"></div>
-      <div class="cat-table-wrap">
-        <table class="cat-table" id="cat-table">
-          <thead><tr><th>Category</th><th>On board</th><th>Live comps</th><th>Offset</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section class="panel controls" id="controls">
-  <label>Search <input id="f-search" type="search" placeholder="protocol name"></label>
-  <label>Category <select id="f-category"></select></label>
-  <label>Chain <select id="f-chain"></select></label>
-  <label>Tier <select id="f-tier">
-    <option value="">All tiers</option><option>Watchlist</option><option>Early</option><option>Long tail</option>
-  </select></label>
-  <label class="check"><input id="f-watchlist" type="checkbox"> Watchlist only</label>
-  <span class="count" id="count"></span>
-</section>
-
-<main class="layout">
-  <section class="panel board-panel">
-    <table class="board" id="board">
-      <thead><tr>
-        <th data-sort="rank">#</th>
-        <th data-sort="name">Protocol</th>
-        <th data-sort="category">Category</th>
-        <th data-sort="tvlUsd" class="num">TVL</th>
-        <th data-sort="change7d" class="num">7d</th>
-        <th data-sort="ageYears" class="num">Age</th>
-        <th data-sort="impliedUsd" class="num">Implied value</th>
-        <th class="num">50% band</th>
-        <th>Flags</th>
-      </tr></thead>
-      <tbody></tbody>
-    </table>
-    <p class="board-note" id="board-note"></p>
-  </section>
-  <aside class="panel detail" id="detail"></aside>
-</main>
-
-<footer>
-  <p id="source-line"></p>
-  <p>Implied value is this radar's model claim, never a promise: it prices a token that does
-  not exist yet as if the protocol's record froze today. Farm plans assume one wallet, organic
-  use, and capital you can afford to lock for the plan's duration. Wrapped, staked, bridged and
-  exchange products of tokens that already trade are excluded from the board, as are versioned
-  redeploys; the 40-protocol watchlist is covered in full and marked with a badge.</p>
-</footer>
-
+<main id="app" aria-busy="true"></main>
 <script src="../data.js"></script>
 <script src="app.js"></script>
 </body>
